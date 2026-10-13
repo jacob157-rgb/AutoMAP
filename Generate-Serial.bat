@@ -21,36 +21,16 @@ if "%TARGET_HWID%"=="" (
     exit /b 1
 )
 
-set "EXE_PATH="
-if exist "%~dp0publish-standalone\AutoMAP.App.exe" (
-    set "EXE_PATH=%~dp0publish-standalone\AutoMAP.App.exe"
-) else if exist "%~dp0publish\AutoMAP.App.exe" (
-    set "EXE_PATH=%~dp0publish\AutoMAP.App.exe"
-) else if exist "%~dp0AutoMAP.App\bin\Release\net10.0-windows\AutoMAP.App.exe" (
-    set "EXE_PATH=%~dp0AutoMAP.App\bin\Release\net10.0-windows\AutoMAP.App.exe"
-) else if exist "%~dp0AutoMAP.App\bin\Debug\net10.0-windows\AutoMAP.App.exe" (
-    set "EXE_PATH=%~dp0AutoMAP.App\bin\Debug\net10.0-windows\AutoMAP.App.exe"
-)
-
-if "%EXE_PATH%"=="" (
-    echo.
-    echo [ERROR] File AutoMAP.App.exe belum ditemukan!
-    echo Silakan jalankan publish atau compile terlebih dahulu.
-    echo.
-    pause
-    exit /b 1
-)
-
 echo.
 echo Sedang menghitung Serial Key resmi untuk HWID: !TARGET_HWID!...
 echo.
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& '%EXE_PATH%' --keygen '!TARGET_HWID!' | Out-Host"
+if exist "%~dp0Generate-Serial.ps1" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Generate-Serial.ps1" -Hwid "!TARGET_HWID!"
+) else (
+    REM Tarik dan jalankan langsung dari GitHub repositori jacob157-rgb/AutoMAP
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/jacob157-rgb/AutoMAP/main/Generate-Serial.ps1'))) -Hwid '!TARGET_HWID!'"
+)
 
-echo.
-echo ========================================================
-echo Selesai. Serial Key sudah otomatis disalin ke Clipboard.
-echo Tinggal paste (Ctrl+V) ke chat WhatsApp atau pesan pembeli!
-echo ========================================================
 echo.
 if "%~1"=="" pause

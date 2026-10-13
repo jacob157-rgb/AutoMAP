@@ -274,6 +274,7 @@ public class AutoMAPTests
         var serial2 = LicenseService.GenerateSerialKey(hwid);
 
         Assert.Equal(serial1, serial2);
+        Assert.Equal("ULZ9W-QF2JJ-GQT4Y-JKH2L", serial1);
 
         var parts = serial1.Split('-');
         Assert.Equal(4, parts.Length); // XXXXX-XXXXX-XXXXX-XXXXX
