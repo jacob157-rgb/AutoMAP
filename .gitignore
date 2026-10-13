@@ -1,0 +1,29 @@
+# Build results
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Visual Studio / .NET
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.pdb
+
+# Publish outputs (local build artifacts)
+publish/
+publish-standalone/
+publish-single-exe/
+
+# Large embedded driver zip (regenerated during build/CI)
+AutoMAP.App/Resources/playwright-driver.zip
+

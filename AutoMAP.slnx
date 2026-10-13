@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="AutoMAP.App/AutoMAP.App.csproj" />
+  <Project Path="AutoMAP.Tests/AutoMAP.Tests.csproj" />
+</Solution>

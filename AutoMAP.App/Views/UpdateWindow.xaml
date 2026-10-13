@@ -1,0 +1,103 @@
+<Window x:Class="AutoMAP.App.Views.UpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pembaruan Aplikasi AutoMAP"
+        Width="540" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="#161922"
+        Topmost="True"
+        ShowInTaskbar="True">
+
+    <Border Background="#161922" BorderBrush="#0D6EFD" BorderThickness="2" Padding="28">
+        <StackPanel>
+            <!-- Header -->
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
+                <Border Background="#1E3A8A" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="12" Width="48" Height="48" Margin="0,0,14,0" VerticalAlignment="Center">
+                    <TextBlock Text="🚀" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Update AutoMAP Tersedia!" FontSize="20" FontWeight="Bold" Foreground="White" />
+                    <TextBlock x:Name="TxtSubHeader" Text="Rilis terbaru ditemukan di GitHub jacob157-rgb/AutoMAP" FontSize="12" Foreground="#9CA3AF" Margin="0,2,0,0" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Info Versi Card -->
+            <Border Background="#111319" BorderBrush="#2E3547" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,14">
+                <StackPanel>
+                    <DockPanel LastChildFill="False" Margin="0,0,0,10">
+                        <TextBlock Text="Versi Saat Ini:" FontSize="12" Foreground="#9CA3AF" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                        <Border Background="#262D3D" CornerRadius="4" Padding="8,3" DockPanel.Dock="Right">
+                            <TextBlock x:Name="TxtCurrentVer" Text="v1.0.0" FontSize="12" FontWeight="SemiBold" Foreground="#D1D5DB" />
+                        </Border>
+                    </DockPanel>
+
+                    <DockPanel LastChildFill="False" Margin="0,0,0,10">
+                        <TextBlock Text="Versi Rilis Terbaru:" FontSize="12" Foreground="#9CA3AF" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                        <Border Background="#064E3B" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="8,3" DockPanel.Dock="Right">
+                            <TextBlock x:Name="TxtNewVer" Text="v1.0.1" FontSize="12" FontWeight="Bold" Foreground="#34D399" />
+                        </Border>
+                    </DockPanel>
+
+                    <DockPanel LastChildFill="False">
+                        <TextBlock Text="Ukuran File (.exe):" FontSize="12" Foreground="#9CA3AF" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtAssetInfo" Text="AutoMAP.exe" FontSize="12" FontWeight="SemiBold" Foreground="#93C5FD" DockPanel.Dock="Right" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Release Notes -->
+            <TextBlock Text="Catatan Rilis (Changelog):" FontSize="12" FontWeight="SemiBold" Foreground="#D1D5DB" Margin="0,0,0,6" />
+            <TextBox x:Name="TxtReleaseNotes"
+                     Height="110"
+                     IsReadOnly="True"
+                     TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto"
+                     VerticalContentAlignment="Top"
+                     Background="#111319"
+                     Foreground="#E5E7EB"
+                     FontFamily="Segoe UI"
+                     FontSize="12"
+                     Padding="10,8"
+                     Margin="0,0,0,16" />
+
+            <!-- Progress Panel -->
+            <Border x:Name="PanelProgress" Visibility="Collapsed" Background="#111319" BorderBrush="#2E3547" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,16">
+                <StackPanel>
+                    <DockPanel LastChildFill="False" Margin="0,0,0,8">
+                        <TextBlock x:Name="TxtProgressStatus" Text="Mengunduh pembaruan..." FontSize="12" Foreground="#60A5FA" FontWeight="SemiBold" DockPanel.Dock="Left" />
+                        <TextBlock x:Name="TxtProgressPercent" Text="0%" FontSize="12" Foreground="White" FontWeight="Bold" DockPanel.Dock="Right" />
+                    </DockPanel>
+                    <ProgressBar x:Name="BarDownload" Minimum="0" Maximum="100" Value="0" Height="8" Foreground="#0D6EFD" Background="#1F2937" BorderThickness="0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Error Message Box -->
+            <Border x:Name="PanelError" Visibility="Collapsed" Background="#3B1219" BorderBrush="#DC3545" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,14">
+                <TextBlock x:Name="TxtError" Text="" FontSize="12" Foreground="#FCA5A5" TextWrapping="Wrap" />
+            </Border>
+
+            <!-- Action Buttons -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="BtnLater" Grid.Column="0" Content="Nanti Saja"
+                        Style="{StaticResource SecondaryButton}"
+                        Padding="18,10" FontSize="13"
+                        Click="BtnLater_Click" />
+
+                <Button x:Name="BtnUpdateNow" Grid.Column="2" Content="⚡ Update &amp; Ganti .EXE Otomatis"
+                        Style="{StaticResource ModernButton}"
+                        Background="#0D6EFD"
+                        Padding="18,10" FontSize="13" FontWeight="Bold"
+                        Click="BtnUpdateNow_Click" />
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>
+
