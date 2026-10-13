@@ -128,17 +128,19 @@ if ($ReleaseObj.assets) {
     }
 }
 
-# 7. Upload AutoMAP.exe ke GitHub Release
+# 7. Upload AutoMAP.exe ke GitHub Release menggunakan curl.exe agar stabil untuk file besar
 Write-Host "[5/5] Mengunggah AutoMAP.exe ke GitHub Release $TagName..." -ForegroundColor Yellow
 $UploadUrl = ($ReleaseObj.upload_url -replace "\{\?name,label\}", "") + "?name=AutoMAP.exe"
-$UploadHeaders = @{
-    "Authorization" = "Bearer $Token"
-    "Accept"        = "application/vnd.github+json"
-    "User-Agent"    = "AutoMAP-Release-Publisher"
-    "Content-Type"  = "application/octet-stream"
-}
 
-$UploadedAsset = Invoke-RestMethod -Uri $UploadUrl -Headers $UploadHeaders -Method Post -InFile $ExePath
+$CurlOut = & curl.exe -sS -X POST `
+    -H "Authorization: Bearer $Token" `
+    -H "Accept: application/vnd.github+json" `
+    -H "X-GitHub-Api-Version: 2022-11-28" `
+    -H "Content-Type: application/octet-stream" `
+    --data-binary "@$ExePath" `
+    "$UploadUrl"
+
+$UploadedAsset = $CurlOut | ConvertFrom-Json
 
 Write-Host ""
 Write-Host "========================================================" -ForegroundColor Green
