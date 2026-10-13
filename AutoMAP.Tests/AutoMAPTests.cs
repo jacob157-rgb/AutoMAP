@@ -760,6 +760,16 @@ public class AutoMAPTests
         Assert.Contains("NEW_EXE=C:\\App\\AutoMAP.exe.new", script);
         Assert.Contains("start \"\" \"%TARGET_EXE%\"", script);
     }
+
+    [Fact]
+    public async Task Test_UpdateService_LiveGitHubReleaseCheck()
+    {
+        var release = await UpdateService.CheckForUpdateAsync();
+        Assert.NotNull(release);
+        Assert.StartsWith("v", release!.TagName, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("github.com/jacob157-rgb/AutoMAP/releases/download/", release.DownloadUrl);
+        Assert.Equal("AutoMAP.exe", release.AssetName);
+    }
 }
 
 
