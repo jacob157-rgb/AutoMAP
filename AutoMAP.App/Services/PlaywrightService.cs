@@ -430,7 +430,7 @@ public class PlaywrightService
 
         int currentStockCount = initialStock;
 
-        // Pembersihan awal jika ada NIK yang berstatus Meninggal, Perlu KTP, Perlu NIB, Tidak Terdaftar, Tidak Dapat Transaksi di Pangkalan, atau Belum 17
+        // Pembersihan awal jika ada NIK yang berstatus Meninggal, Perlu KTP, Perlu NIB, Tidak Terdaftar, Tidak Dapat Transaksi di Pangkalan, Belum 17, atau Terindikasi Fraud
         var initialList = profile.GetNikItems();
         var toPurge = initialList.Where(n =>
             n.Status.Contains("Meninggal", StringComparison.OrdinalIgnoreCase) ||
@@ -439,7 +439,8 @@ public class PlaywrightService
             n.Status.Contains("Tidak Terdaftar", StringComparison.OrdinalIgnoreCase) ||
             n.Status.Contains("Tidak Dapat Transaksi di Pangkalan", StringComparison.OrdinalIgnoreCase) ||
             n.Status.Contains("Belum 17", StringComparison.OrdinalIgnoreCase) ||
-            n.Status.Contains("17 Tahun", StringComparison.OrdinalIgnoreCase)
+            n.Status.Contains("17 Tahun", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Fraud", StringComparison.OrdinalIgnoreCase)
         ).ToList();
 
         if (toPurge.Count > 0)
@@ -532,6 +533,12 @@ public class PlaywrightService
                 continue; // Lanjut ke NIK berikutnya dalam antrean
             }
 
+            // Cek langsung jika input memunculkan blocker fraud sebelum tombol submit diklik
+            if (await CheckAndHandleFraudAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
+            {
+                continue; // Lanjut ke NIK berikutnya dalam antrean
+            }
+
             // Klik 'LANJUTKAN PENJUALAN'
             await WaitIfPausedAsync(logCallback, ct);
             var btnCheckNik = _page.Locator("button[data-testid='btnCheckNik'][type='submit']:has-text('LANJUTKAN PENJUALAN'), button:has-text('LANJUTKAN PENJUALAN'), button[data-testid='btnCheckNik']").First;
@@ -543,6 +550,12 @@ public class PlaywrightService
 
             // Cek langsung jika error 'NIK belum 17 tahun' muncul setelah submit diklik
             if (await CheckAndHandleBelum17Async(nextNik, profile, logCallback, onProfileUpdated, ct))
+            {
+                continue; // Lanjut ke NIK berikutnya dalam antrean
+            }
+
+            // Cek langsung jika blocker fraud muncul setelah submit diklik
+            if (await CheckAndHandleFraudAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
             {
                 continue; // Lanjut ke NIK berikutnya dalam antrean
             }
@@ -571,6 +584,14 @@ public class PlaywrightService
                 // PRIORITAS 0: Cek Penolakan Status MENINGGAL (Dukcapil)
                 // Jika Meninggal -> langsung hapus data NIK tersebut!
                 if (await CheckAndHandleMeninggalAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
+                {
+                    nikHandledAndSkipped = true;
+                    break;
+                }
+
+                // PRIORITAS 0.4: Cek Blocker NIK Pelanggan Diblokir Karena Fraud
+                // Jika Fraud -> klik TUTUP dan hapus data NIK tersebut!
+                if (await CheckAndHandleFraudAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
                 {
                     nikHandledAndSkipped = true;
                     break;
@@ -1910,6 +1931,136 @@ public class PlaywrightService
         }
 
         try { await _page.Keyboard.PressAsync("Escape"); } catch { }
+
+        await Task.Delay(500, ct);
+        await EnsureOnDashboardAsync(logCallback, ct);
+        await Task.Delay(1500, ct);
+        return true;
+    }
+
+    public static bool IsFraudBlockerText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var lower = text.ToLowerInvariant();
+        return lower.Contains("terindikasi fraud") ||
+               lower.Contains("indikasi fraud") ||
+               (lower.Contains("diblokir") && lower.Contains("fraud")) ||
+               (lower.Contains("nik pelanggan diblokir") && lower.Contains("fraud")) ||
+               lower.Contains("pelanggan terindikasi fraud");
+    }
+
+    private async Task<bool> CheckAndHandleFraudAsync(
+        NikItem nextNik,
+        Profile profile,
+        Action<string> logCallback,
+        Action<Profile>? onProfileUpdated,
+        CancellationToken ct)
+    {
+        if (_page == null) return false;
+
+        bool isFraudModal = false;
+        try
+        {
+            isFraudModal = await _page.EvaluateAsync<bool>(@"() => {
+                const bodyText = (document.body ? (document.body.innerText || document.body.textContent || '') : '').toLowerCase();
+                if (bodyText.includes('terindikasi fraud') ||
+                    bodyText.includes('indikasi fraud') ||
+                    (bodyText.includes('diblokir') && bodyText.includes('fraud')) ||
+                    bodyText.includes('pelanggan terindikasi fraud')) {
+                    return true;
+                }
+
+                const modals = Array.from(document.querySelectorAll('.mantine-Modal-content, .mantine-Modal-header, .mantine-Modal-title, .mantine-Modal-body, [role=""dialog""], .mantine-Paper-root, .mantine-Alert-root, .mantine-Notification-root, h2, h3, h4, h5, h6, p, div'));
+                return modals.some(m => {
+                    const t = (m.innerText || m.textContent || '').toLowerCase();
+                    return t.includes('terindikasi fraud') ||
+                           t.includes('indikasi fraud') ||
+                           (t.includes('diblokir') && t.includes('fraud')) ||
+                           t.includes('pelanggan terindikasi fraud');
+                });
+            }");
+        }
+        catch { }
+
+        if (!isFraudModal)
+        {
+            var modalEl = _page.Locator("div:has-text('terindikasi fraud'), div:has-text('indikasi fraud'), div:has-text('NIK Pelanggan diblokir'), h5:has-text('terindikasi fraud'), h4:has-text('terindikasi fraud'), p:has-text('terindikasi fraud')").First;
+            isFraudModal = await modalEl.CountAsync() > 0 && await modalEl.IsVisibleAsync();
+        }
+
+        if (!isFraudModal) return false;
+
+        logCallback($"⚠️ NIK {nextNik.Nik} ({(string.IsNullOrWhiteSpace(nextNik.Name) ? "Tanpa Nama" : nextNik.Name)}) DITOLAK: NIK Pelanggan diblokir karena pelanggan terindikasi fraud.");
+        logCallback("Menghapus data NIK tersebut secara permanen dari sistem...");
+
+        // LANGSUNG HAPUS DATA NIK TERSEBUT
+        profile.RemoveNik(nextNik.Nik);
+        onProfileUpdated?.Invoke(profile);
+
+        // Klik tombol TUTUP pada modal blocker fraud
+        logCallback("Mengklik tombol 'TUTUP' pada modal 'NIK Pelanggan diblokir karena pelanggan terindikasi fraud'...");
+        bool clickedTutup = false;
+        try
+        {
+            clickedTutup = await _page.EvaluateAsync<bool>(@"() => {
+                const modal = Array.from(document.querySelectorAll('.mantine-Modal-content, [role=""dialog""], .mantine-Paper-root, .mantine-Modal-body, .mantine-Alert-root')).find(m => {
+                    const t = (m.innerText || m.textContent || '').toLowerCase();
+                    return t.includes('fraud') || t.includes('diblokir');
+                });
+                if (modal) {
+                    const btnTutup = Array.from(modal.querySelectorAll('button')).find(b => {
+                        const t = (b.innerText || b.textContent || '').trim().toUpperCase();
+                        return t === 'TUTUP' || t === 'OK' || t === 'MENGERTI';
+                    });
+                    if (btnTutup) {
+                        try { btnTutup.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                        try { btnTutup.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                        btnTutup.click();
+                        return true;
+                    }
+
+                    const closeBtn = modal.querySelector('.mantine-Modal-close, button[aria-label=""Close""], button[aria-label=""Close modal""]');
+                    if (closeBtn) {
+                        closeBtn.click();
+                        return true;
+                    }
+                }
+
+                const anyTutup = Array.from(document.querySelectorAll('button')).find(b => {
+                    const t = (b.innerText || b.textContent || '').trim().toUpperCase();
+                    return t === 'TUTUP' || t === 'OK' || t === 'MENGERTI';
+                });
+                if (anyTutup) {
+                    try { anyTutup.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                    try { anyTutup.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                    anyTutup.click();
+                    return true;
+                }
+                return false;
+            }");
+        }
+        catch { }
+
+        if (!clickedTutup)
+        {
+            var tutupBtn = _page.Locator(".mantine-Modal-content button:has-text('TUTUP'), [role='dialog'] button:has-text('TUTUP'), button:has-text('TUTUP'), .mantine-Modal-close").First;
+            if (await tutupBtn.CountAsync() > 0 && await tutupBtn.IsVisibleAsync())
+            {
+                try { await tutupBtn.ClickAsync(new LocatorClickOptions { Timeout = 3000 }); } catch { }
+            }
+        }
+
+        try { await _page.Keyboard.PressAsync("Escape"); } catch { }
+
+        try
+        {
+            var nikInput = _page.Locator("input[placeholder*='Masukkan 16 digit NIK Pelanggan'], input[placeholder*='NIK Pelanggan' i], input#mantine-rb, input#mantine-r4d").First;
+            if (await nikInput.CountAsync() > 0 && await nikInput.IsVisibleAsync())
+            {
+                await nikInput.FillAsync("");
+            }
+        }
+        catch { }
 
         await Task.Delay(500, ct);
         await EnsureOnDashboardAsync(logCallback, ct);

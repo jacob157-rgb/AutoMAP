@@ -725,6 +725,93 @@ public class AutoMAPTests
     }
 
     [Fact]
+    public void Test_FraudBlocker_DetectionAndPermanentRemoval()
+    {
+        Assert.True(PlaywrightService.IsFraudBlockerText("NIK Pelanggan diblokir karena pelanggan terindikasi fraud"));
+        Assert.True(PlaywrightService.IsFraudBlockerText("Pelanggan diblokir karena terindikasi fraud"));
+        Assert.True(PlaywrightService.IsFraudBlockerText("NIK Pelanggan terindikasi fraud"));
+        Assert.True(PlaywrightService.IsFraudBlockerText("Peringatan: pelanggan terindikasi fraud"));
+        Assert.True(PlaywrightService.IsFraudBlockerText("Terindikasi Fraud"));
+        Assert.False(PlaywrightService.IsFraudBlockerText("Pelanggan Terdaftar"));
+        Assert.False(PlaywrightService.IsFraudBlockerText(""));
+
+        var profile = new Profile
+        {
+            Name = "Fraud Blocker Test",
+            RawNikInput = "3201010101010001\r\n3201010101010002\r\n3201010101010003"
+        };
+        profile.SetNikItems(ProfileStorageService.ParseRawNikText(profile.RawNikInput, "Baris Baru"));
+
+        // Simulasikan NIK ke-1 terindikasi fraud -> dihapus permanen
+        var currentNik = PlaywrightService.SelectNextNikOrWrapToTop(profile);
+        Assert.NotNull(currentNik);
+        Assert.Equal("3201010101010001", currentNik!.Nik);
+
+        profile.RemoveNik(currentNik.Nik);
+
+        // Lanjut ke NIK berikutnya -> harus langsung ke 3201010101010002
+        var nextNik = PlaywrightService.SelectNextNikOrWrapToTop(profile);
+        Assert.NotNull(nextNik);
+        Assert.Equal("3201010101010002", nextNik!.Nik);
+        Assert.Equal(2, profile.TotalNikCount);
+        Assert.DoesNotContain("3201010101010001", profile.RawNikInput);
+    }
+
+    [Fact]
+    public void Test_Profile_PurgeFraudNik_RemovesFromListAndRawInput()
+    {
+        var profile = new Profile
+        {
+            Name = "Purge Fraud Test",
+            RawNikInput = "3201010101010001\r\n3201010101010002"
+        };
+        var items = new List<NikItem>
+        {
+            new NikItem { No = 1, Nik = "3201010101010001", Status = "NIK Pelanggan diblokir karena terindikasi fraud" },
+            new NikItem { No = 2, Nik = "3201010101010002", Status = "Siap" }
+        };
+        profile.SetNikItems(items);
+
+        var toPurge = profile.GetNikItems().Where(n =>
+            n.Status.Contains("Meninggal", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("KTP", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("NIB", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Tidak Terdaftar", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Tidak Dapat Transaksi di Pangkalan", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Belum 17", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("17 Tahun", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Fraud", StringComparison.OrdinalIgnoreCase)
+        ).ToList();
+
+        Assert.Single(toPurge);
+        Assert.Equal("3201010101010001", toPurge[0].Nik);
+
+        foreach (var item in toPurge)
+        {
+            profile.RemoveNik(item.Nik);
+        }
+
+        var remaining = profile.GetNikItems();
+        Assert.Single(remaining);
+        Assert.Equal("3201010101010002", remaining[0].Nik);
+        Assert.DoesNotContain("3201010101010001", profile.RawNikInput);
+    }
+
+    [Fact]
+    public void Test_NikItem_IsEligible_Fraud_Blocked()
+    {
+        var itemEligible = new NikItem { Nik = "3201010101010001", Status = "Siap", UsageCountThisMonth = 0 };
+        Assert.True(itemEligible.IsEligible);
+
+        var itemFraud = new NikItem { Nik = "3201010101010002", Status = "NIK Pelanggan diblokir karena pelanggan terindikasi fraud", UsageCountThisMonth = 0 };
+        Assert.False(itemFraud.IsEligible);
+
+        // Even across period reset, Fraud remains blocked
+        itemFraud.CheckAndSyncPeriod();
+        Assert.False(itemFraud.IsEligible);
+    }
+
+    [Fact]
     public void Test_UpdateService_VersionComparison_And_ReleaseJsonParsing()
     {
         Assert.True(UpdateService.IsRemoteVersionNewer("1.0.0", "v1.0.1"));
