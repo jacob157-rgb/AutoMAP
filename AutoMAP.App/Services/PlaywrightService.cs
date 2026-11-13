@@ -629,6 +629,13 @@ public class PlaywrightService
                     break;
                 }
 
+                // PRIORITAS 2.5: Cek Form Pernyataan Persetujuan (Syarat & Ketentuan, Kebijakan Privasi Subsidi Tepat LPG 3 Kg)
+                if (await CheckAndHandlePernyataanPersetujuanAsync(logCallback, ct))
+                {
+                    await Task.Delay(1000, ct);
+                    continue; // Berhasil disetujui, lanjut evaluasi respon di putaran berikutnya (choice modal atau langsung halaman pesanan)
+                }
+
                 // PRIORITAS 3: Cek Pilihan Jenis Pelanggan (Pelanggan Terdaftar -> Utamakan Rumah Tangga, Jangan Usaha Mikro)
                 if (!choiceHandled)
                 {
@@ -2323,25 +2330,8 @@ public class PlaywrightService
 
             await Task.Delay(1000, ct);
 
-            // Jika muncul modal Pernyataan Persetujuan, centang semua & klik Selanjutnya
-            var agreeModal = _page.Locator("div:has-text('Pernyataan Persetujuan'), h2:has-text('Pernyataan Persetujuan')").First;
-            if (await agreeModal.CountAsync() > 0 && await agreeModal.IsVisibleAsync())
-            {
-                logCallback("Menyetujui 'Pernyataan Persetujuan'...");
-                await _page.EvaluateAsync(@"() => {
-                    document.querySelectorAll('input[type=""checkbox""]').forEach(cb => {
-                        cb.checked = true;
-                        cb.dispatchEvent(new Event('change', { bubbles: true }));
-                    });
-                }");
-                await Task.Delay(500, ct);
-                var btnSelanjutnya = _page.Locator("button:has-text('SELANJUTNYA')").First;
-                if (await btnSelanjutnya.CountAsync() > 0)
-                {
-                    await btnSelanjutnya.ClickAsync();
-                    await Task.Delay(1000, ct);
-                }
-            }
+            // Jika muncul formulir Pernyataan Persetujuan (Syarat & Ketentuan, Kebijakan Privasi), centang semua & klik SELANJUTNYA
+            await CheckAndHandlePernyataanPersetujuanAsync(logCallback, ct);
 
             return ModalChoiceStatus.SelectedRumahTangga;
         }
@@ -2371,6 +2361,183 @@ public class PlaywrightService
             await Task.Delay(1500, ct);
             return ModalChoiceStatus.NoRumahTanggaRejected;
         }
+    }
+
+    private async Task<bool> CheckAndHandlePernyataanPersetujuanAsync(Action<string> logCallback, CancellationToken ct)
+    {
+        if (_page == null) return false;
+
+        bool isAgreeStep = false;
+        try
+        {
+            isAgreeStep = await _page.EvaluateAsync<bool>(@"() => {
+                const text = document.body ? (document.body.innerText || '') : '';
+                const hasText = (text.includes('Centang') && text.includes('pernyataan')) ||
+                                text.includes('Saya telah membaca, memahami, dan menyetujui') ||
+                                text.includes('Pernyataan Persetujuan');
+                const hasAgreeCard = !!document.querySelector('.styles_agreeCard__eJQa6') ||
+                                     !!document.querySelector('.styles_requiredOnes__Of3Uc') ||
+                                     (text.includes('Syarat dan Ketentuan') && text.includes('Kebijakan Privasi'));
+                const hasNextBtn = Array.from(document.querySelectorAll('button')).some(b => {
+                    const t = (b.innerText || b.textContent || '').trim().toUpperCase();
+                    return t === 'SELANJUTNYA';
+                });
+                return (hasText || hasAgreeCard) && hasNextBtn;
+            }");
+        }
+        catch { }
+
+        if (!isAgreeStep)
+        {
+            try
+            {
+                var agreeCard = _page.Locator(".styles_agreeCard__eJQa6, div:has-text('Centang ✅ pernyataan'), div:has-text('Pernyataan Persetujuan')").First;
+                var btnNext = _page.Locator("button:has-text('SELANJUTNYA')").First;
+                isAgreeStep = (await agreeCard.CountAsync() > 0 && await agreeCard.IsVisibleAsync()) &&
+                              (await btnNext.CountAsync() > 0 && await btnNext.IsVisibleAsync());
+            }
+            catch { }
+        }
+
+        if (!isAgreeStep) return false;
+
+        logCallback("📋 Terdeteksi formulir persetujuan (Syarat & Ketentuan dan Kebijakan Privasi). Menyetujui semua poin...");
+
+        // 1. Centang semua checkbox persetujuan via DOM JavaScript (Mantine / React compatible)
+        try
+        {
+            await _page.EvaluateAsync(@"() => {
+                const agreeCards = document.querySelectorAll('.styles_agreeCard__eJQa6, .styles_cardItem__UWpR5');
+                const cbs = agreeCards.length > 0
+                    ? Array.from(agreeCards).map(c => c.querySelector('input[type=""checkbox""]')).filter(Boolean)
+                    : Array.from(document.querySelectorAll('input[type=""checkbox""]'));
+
+                cbs.forEach(cb => {
+                    if (!cb.checked) {
+                        const inner = cb.closest('.mantine-Checkbox-inner') || cb.closest('.mantine-Checkbox-root') || cb.parentElement;
+                        if (inner) {
+                            try {
+                                inner.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+                                inner.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+                                inner.click();
+                            } catch(e) {}
+                        }
+                        if (!cb.checked) {
+                            try {
+                                cb.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+                                cb.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+                                cb.click();
+                            } catch(e) {}
+                        }
+                        if (!cb.checked) {
+                            try {
+                                const proto = window.HTMLInputElement.prototype;
+                                const setter = Object.getOwnPropertyDescriptor(proto, 'checked')?.set;
+                                if (setter) {
+                                    setter.call(cb, true);
+                                } else {
+                                    cb.checked = true;
+                                }
+                                cb.dispatchEvent(new Event('input', { bubbles: true }));
+                                cb.dispatchEvent(new Event('change', { bubbles: true }));
+                            } catch(e) {}
+                        }
+                    }
+                });
+            }");
+        }
+        catch { }
+
+        // 2. Fallback / Verifikasi via Playwright Locator
+        try
+        {
+            var agreeCheckboxes = _page.Locator(".styles_agreeCard__eJQa6 input[type='checkbox'], .styles_checkbox__izQjT input[type='checkbox']");
+            int count = await agreeCheckboxes.CountAsync();
+            if (count == 0)
+            {
+                agreeCheckboxes = _page.Locator("input[type='checkbox']");
+                count = await agreeCheckboxes.CountAsync();
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                var cb = agreeCheckboxes.Nth(i);
+                try
+                {
+                    if (!await cb.IsCheckedAsync())
+                    {
+                        await cb.CheckAsync(new LocatorCheckOptions { Force = true });
+                    }
+                }
+                catch
+                {
+                    try { await cb.ClickAsync(new LocatorClickOptions { Force = true }); } catch { }
+                }
+            }
+        }
+        catch { }
+
+        await Task.Delay(400, ct);
+
+        // 3. Klik tombol 'SELANJUTNYA'
+        bool btnClicked = false;
+        try
+        {
+            btnClicked = await _page.EvaluateAsync<bool>(@"() => {
+                const btns = Array.from(document.querySelectorAll('button'));
+                const btn = btns.find(b => (b.innerText || b.textContent || '').trim().toUpperCase() === 'SELANJUTNYA' && !b.disabled);
+                if (btn) {
+                    try { btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                    try { btn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                    btn.click();
+                    return true;
+                }
+                return false;
+            }");
+        }
+        catch { }
+
+        if (!btnClicked)
+        {
+            try
+            {
+                var btnSelanjutnya = _page.Locator("button:has-text('SELANJUTNYA')").First;
+                if (await btnSelanjutnya.CountAsync() > 0 && await btnSelanjutnya.IsVisibleAsync())
+                {
+                    await btnSelanjutnya.ClickAsync(new LocatorClickOptions { Force = true });
+                    btnClicked = true;
+                }
+            }
+            catch { }
+        }
+
+        if (btnClicked)
+        {
+            logCallback("✅ Berhasil menyetujui formulir pernyataan dan mengklik tombol 'SELANJUTNYA'.");
+        }
+
+        // 4. Tunggu modal / form persetujuan menghilang (transisi ke langkah berikutnya)
+        try
+        {
+            for (int t = 0; t < 6; t++)
+            {
+                await Task.Delay(400, ct);
+                bool stillVisible = await _page.EvaluateAsync<bool>(@"() => {
+                    const text = document.body ? (document.body.innerText || '') : '';
+                    const hasText = (text.includes('Centang') && text.includes('pernyataan')) ||
+                                    text.includes('Pernyataan Persetujuan') ||
+                                    !!document.querySelector('.styles_agreeCard__eJQa6');
+                    const hasNext = Array.from(document.querySelectorAll('button')).some(b => 
+                        (b.innerText || b.textContent || '').trim().toUpperCase() === 'SELANJUTNYA'
+                    );
+                    return hasText && hasNext;
+                }");
+                if (!stillVisible) break;
+            }
+        }
+        catch { }
+
+        return true;
     }
 
     private async Task HandleStockEmptyAsync(
