@@ -430,7 +430,7 @@ public class PlaywrightService
 
         int currentStockCount = initialStock;
 
-        // Pembersihan awal jika ada NIK yang berstatus Meninggal, Perlu KTP, Perlu NIB, Tidak Terdaftar, Tidak Dapat Transaksi di Pangkalan, Belum 17, atau Terindikasi Fraud
+        // Pembersihan awal jika ada NIK yang berstatus Meninggal, Perlu KTP, Perlu NIB, Tidak Terdaftar, Tidak Dapat Transaksi di Pangkalan, Belum 17, Terindikasi Fraud, atau Tidak Padan
         var initialList = profile.GetNikItems();
         var toPurge = initialList.Where(n =>
             n.Status.Contains("Meninggal", StringComparison.OrdinalIgnoreCase) ||
@@ -440,7 +440,8 @@ public class PlaywrightService
             n.Status.Contains("Tidak Dapat Transaksi di Pangkalan", StringComparison.OrdinalIgnoreCase) ||
             n.Status.Contains("Belum 17", StringComparison.OrdinalIgnoreCase) ||
             n.Status.Contains("17 Tahun", StringComparison.OrdinalIgnoreCase) ||
-            n.Status.Contains("Fraud", StringComparison.OrdinalIgnoreCase)
+            n.Status.Contains("Fraud", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Tidak Padan", StringComparison.OrdinalIgnoreCase)
         ).ToList();
 
         if (toPurge.Count > 0)
@@ -539,6 +540,12 @@ public class PlaywrightService
                 continue; // Lanjut ke NIK berikutnya dalam antrean
             }
 
+            // Cek langsung jika input memunculkan pop-up 'NIK Pelanggan tidak padan' sebelum tombol submit diklik
+            if (await CheckAndHandleNikTidakPadanAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
+            {
+                continue; // Lanjut ke NIK berikutnya dalam antrean
+            }
+
             // Klik 'LANJUTKAN PENJUALAN'
             await WaitIfPausedAsync(logCallback, ct);
             var btnCheckNik = _page.Locator("button[data-testid='btnCheckNik'][type='submit']:has-text('LANJUTKAN PENJUALAN'), button:has-text('LANJUTKAN PENJUALAN'), button[data-testid='btnCheckNik']").First;
@@ -556,6 +563,12 @@ public class PlaywrightService
 
             // Cek langsung jika blocker fraud muncul setelah submit diklik
             if (await CheckAndHandleFraudAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
+            {
+                continue; // Lanjut ke NIK berikutnya dalam antrean
+            }
+
+            // Cek langsung jika pop-up 'NIK Pelanggan tidak padan' muncul setelah submit diklik
+            if (await CheckAndHandleNikTidakPadanAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
             {
                 continue; // Lanjut ke NIK berikutnya dalam antrean
             }
@@ -592,6 +605,14 @@ public class PlaywrightService
                 // PRIORITAS 0.4: Cek Blocker NIK Pelanggan Diblokir Karena Fraud
                 // Jika Fraud -> klik TUTUP dan hapus data NIK tersebut!
                 if (await CheckAndHandleFraudAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
+                {
+                    nikHandledAndSkipped = true;
+                    break;
+                }
+
+                // PRIORITAS 0.45: Cek Pop-Up NIK Pelanggan Tidak Padan
+                // Jika Tidak Padan -> klik TUTUP dan hapus data NIK tersebut secara permanen agar tidak memperlambat batch berikutnya!
+                if (await CheckAndHandleNikTidakPadanAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
                 {
                     nikHandledAndSkipped = true;
                     break;
@@ -2072,6 +2093,140 @@ public class PlaywrightService
         await Task.Delay(500, ct);
         await EnsureOnDashboardAsync(logCallback, ct);
         await Task.Delay(1500, ct);
+        return true;
+    }
+
+    public static bool IsNikTidakPadanText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var lower = text.ToLowerInvariant();
+        return lower.Contains("nik pelanggan tidak padan") ||
+               lower.Contains("nik tidak padan") ||
+               (lower.Contains("nik") && lower.Contains("tidak padan")) ||
+               lower.Contains("data pelanggan tidak padan") ||
+               lower.Contains("pelanggan tidak padan");
+    }
+
+    private async Task<bool> CheckAndHandleNikTidakPadanAsync(
+        NikItem nextNik,
+        Profile profile,
+        Action<string> logCallback,
+        Action<Profile>? onProfileUpdated,
+        CancellationToken ct)
+    {
+        if (_page == null) return false;
+
+        bool isTidakPadanModal = false;
+        try
+        {
+            isTidakPadanModal = await _page.EvaluateAsync<bool>(@"() => {
+                const matchesTidakPadan = (t) => {
+                    if (!t) return false;
+                    return t.includes('nik pelanggan tidak padan') ||
+                           t.includes('nik tidak padan') ||
+                           (t.includes('nik') && t.includes('tidak padan')) ||
+                           t.includes('data pelanggan tidak padan') ||
+                           t.includes('pelanggan tidak padan');
+                };
+
+                const bodyText = (document.body ? (document.body.innerText || document.body.textContent || '') : '').toLowerCase();
+                if (matchesTidakPadan(bodyText)) {
+                    return true;
+                }
+
+                const modals = Array.from(document.querySelectorAll('.mantine-Modal-content, .mantine-Modal-header, .mantine-Modal-title, .mantine-Modal-body, [role=""dialog""], .mantine-Paper-root, .mantine-Alert-root, .mantine-Notification-root, h2, h3, h4, h5, h6, p, div'));
+                return modals.some(m => matchesTidakPadan((m.innerText || m.textContent || '').toLowerCase()));
+            }");
+        }
+        catch { }
+
+        if (!isTidakPadanModal)
+        {
+            var modalEl = _page.Locator("div:has-text('NIK Pelanggan tidak padan'), div:has-text('NIK tidak padan'), h5:has-text('tidak padan'), h4:has-text('tidak padan'), p:has-text('tidak padan'), div:has-text('pelanggan tidak padan')").First;
+            isTidakPadanModal = await modalEl.CountAsync() > 0 && await modalEl.IsVisibleAsync();
+        }
+
+        if (!isTidakPadanModal) return false;
+
+        logCallback($"⚠️ NIK {nextNik.Nik} ({(string.IsNullOrWhiteSpace(nextNik.Name) ? "Tanpa Nama" : nextNik.Name)}) DITOLAK: NIK Pelanggan tidak padan.");
+        logCallback("Menghapus data NIK tidak padan secara permanen agar tidak terpakai lagi di batch berikutnya...");
+
+        // LANGSUNG HAPUS DATA NIK TERSEBUT SECARA PERMANEN
+        profile.RemoveNik(nextNik.Nik);
+        onProfileUpdated?.Invoke(profile);
+
+        // Klik tombol TUTUP pada pop-up 'NIK Pelanggan tidak padan'
+        logCallback("Mengklik tombol 'TUTUP' pada pop-up 'NIK Pelanggan tidak padan'...");
+        bool clickedTutup = false;
+        try
+        {
+            clickedTutup = await _page.EvaluateAsync<bool>(@"() => {
+                const triggerClick = (el) => {
+                    try { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                    try { el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                    try { el.click(); } catch(e) {}
+                    return true;
+                };
+
+                // Ambil modal paling atas (terakhir di DOM) yang mengandung teks 'tidak padan'
+                const modals = Array.from(document.querySelectorAll('.mantine-Modal-content, [role=""dialog""], .mantine-Paper-root, .mantine-Modal-body, .mantine-Alert-root')).reverse();
+                const modal = modals.find(m => {
+                    const t = (m.innerText || m.textContent || '').toLowerCase();
+                    return t.includes('tidak padan');
+                });
+
+                if (modal) {
+                    const buttons = Array.from(modal.querySelectorAll('button'));
+                    const btnExactTutup = buttons.find(b => (b.innerText || b.textContent || '').trim().toUpperCase() === 'TUTUP');
+                    if (btnExactTutup) return triggerClick(btnExactTutup);
+
+                    const btnFallback = buttons.find(b => {
+                        const t = (b.innerText || b.textContent || '').trim().toUpperCase();
+                        return t.includes('TUTUP') || t === 'OK' || t === 'MENGERTI';
+                    });
+                    if (btnFallback) return triggerClick(btnFallback);
+
+                    const closeBtn = modal.querySelector('.mantine-Modal-close, button[aria-label=""Close""], button[aria-label=""Close modal""]');
+                    if (closeBtn) return triggerClick(closeBtn);
+                }
+
+                const allButtons = Array.from(document.querySelectorAll('button')).reverse();
+                const anyTutup = allButtons.find(b => (b.innerText || b.textContent || '').trim().toUpperCase() === 'TUTUP') ||
+                                 allButtons.find(b => {
+                                     const t = (b.innerText || b.textContent || '').trim().toUpperCase();
+                                     return t.includes('TUTUP') || t === 'OK' || t === 'MENGERTI';
+                                 });
+                if (anyTutup) return triggerClick(anyTutup);
+
+                return false;
+            }");
+        }
+        catch { }
+
+        if (!clickedTutup)
+        {
+            var tutupBtn = _page.Locator(".mantine-Modal-content button:has-text('TUTUP'), [role='dialog'] button:has-text('TUTUP'), button:has-text('TUTUP'), .mantine-Modal-close").Last;
+            if (await tutupBtn.CountAsync() > 0 && await tutupBtn.IsVisibleAsync())
+            {
+                try { await tutupBtn.ClickAsync(new LocatorClickOptions { Timeout = 3000 }); } catch { }
+            }
+        }
+
+        try { await _page.Keyboard.PressAsync("Escape"); } catch { }
+
+        try
+        {
+            var nikInput = _page.Locator("input[placeholder*='Masukkan 16 digit NIK Pelanggan'], input[placeholder*='NIK Pelanggan' i], input#mantine-rb, input#mantine-r4d").First;
+            if (await nikInput.CountAsync() > 0 && await nikInput.IsVisibleAsync())
+            {
+                await nikInput.FillAsync("");
+            }
+        }
+        catch { }
+
+        await Task.Delay(500, ct);
+        await EnsureOnDashboardAsync(logCallback, ct);
+        await Task.Delay(1000, ct);
         return true;
     }
 
