@@ -286,7 +286,7 @@ public class PlaywrightService
                     catch { }
                 });
 
-                var nibLocator = _page.Locator("button:has-text('NANTI SAJA, LANJUT PENJUALAN'), button:has-text('NANTI SAJA')");
+                var nibLocator = _page.Locator("button:has-text('NANTI SAJA, LANJUT PENJUALAN'), .mantine-Modal-content:has-text('NIB') button:has-text('NANTI SAJA'), .mantine-Modal-body:has-text('NIB') button:has-text('NANTI SAJA')");
                 await _page.AddLocatorHandlerAsync(nibLocator, async (locator) =>
                 {
                     logCallback("Playwright Auto-Handler: Terdeteksi pop-up 'Segera Lengkapi NIB'. Mengklik 'NANTI SAJA, LANJUT PENJUALAN'...");
@@ -430,7 +430,7 @@ public class PlaywrightService
 
         int currentStockCount = initialStock;
 
-        // Pembersihan awal jika ada NIK yang berstatus Meninggal, Perlu KTP, Perlu NIB, Tidak Terdaftar, Tidak Dapat Transaksi di Pangkalan, Belum 17, Terindikasi Fraud, atau Tidak Padan
+        // Pembersihan awal jika ada NIK yang berstatus Meninggal, Perlu KTP, Perlu NIB, Tidak Terdaftar, Tidak Dapat Transaksi di Pangkalan, Belum 17, Terindikasi Fraud, Tidak Padan, atau Data Belum Lengkap
         var initialList = profile.GetNikItems();
         var toPurge = initialList.Where(n =>
             n.Status.Contains("Meninggal", StringComparison.OrdinalIgnoreCase) ||
@@ -441,7 +441,8 @@ public class PlaywrightService
             n.Status.Contains("Belum 17", StringComparison.OrdinalIgnoreCase) ||
             n.Status.Contains("17 Tahun", StringComparison.OrdinalIgnoreCase) ||
             n.Status.Contains("Fraud", StringComparison.OrdinalIgnoreCase) ||
-            n.Status.Contains("Tidak Padan", StringComparison.OrdinalIgnoreCase)
+            n.Status.Contains("Tidak Padan", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Belum Lengkap", StringComparison.OrdinalIgnoreCase)
         ).ToList();
 
         if (toPurge.Count > 0)
@@ -546,6 +547,12 @@ public class PlaywrightService
                 continue; // Lanjut ke NIK berikutnya dalam antrean
             }
 
+            // Cek langsung jika input memunculkan pop-up 'Data Pelanggan belum lengkap' sebelum tombol submit diklik
+            if (await CheckAndHandleDataBelumLengkapAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
+            {
+                continue; // Lanjut ke NIK berikutnya dalam antrean
+            }
+
             // Klik 'LANJUTKAN PENJUALAN'
             await WaitIfPausedAsync(logCallback, ct);
             var btnCheckNik = _page.Locator("button[data-testid='btnCheckNik'][type='submit']:has-text('LANJUTKAN PENJUALAN'), button:has-text('LANJUTKAN PENJUALAN'), button[data-testid='btnCheckNik']").First;
@@ -569,6 +576,12 @@ public class PlaywrightService
 
             // Cek langsung jika pop-up 'NIK Pelanggan tidak padan' muncul setelah submit diklik
             if (await CheckAndHandleNikTidakPadanAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
+            {
+                continue; // Lanjut ke NIK berikutnya dalam antrean
+            }
+
+            // Cek langsung jika pop-up 'Data Pelanggan belum lengkap' muncul setelah submit diklik
+            if (await CheckAndHandleDataBelumLengkapAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
             {
                 continue; // Lanjut ke NIK berikutnya dalam antrean
             }
@@ -613,6 +626,14 @@ public class PlaywrightService
                 // PRIORITAS 0.45: Cek Pop-Up NIK Pelanggan Tidak Padan
                 // Jika Tidak Padan -> klik TUTUP dan hapus data NIK tersebut secara permanen agar tidak memperlambat batch berikutnya!
                 if (await CheckAndHandleNikTidakPadanAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
+                {
+                    nikHandledAndSkipped = true;
+                    break;
+                }
+
+                // PRIORITAS 0.46: Cek Pop-Up Data Pelanggan Belum Lengkap
+                // Jika Data Pelanggan belum lengkap -> klik 'NANTI SAJA' (skip) dan hapus data NIK tersebut secara permanen!
+                if (await CheckAndHandleDataBelumLengkapAsync(nextNik, profile, logCallback, onProfileUpdated, ct))
                 {
                     nikHandledAndSkipped = true;
                     break;
@@ -1236,7 +1257,8 @@ public class PlaywrightService
             }
 
             // 2. Pop-up 'Segera Lengkapi NIB' (Usaha Mikro)
-            var nibWarningBtn = _page.Locator("button:has-text('NANTI SAJA, LANJUT PENJUALAN'), button:has-text('NANTI SAJA')").First;
+            // PENTING: Jangan sentuh tombol 'NANTI SAJA' milik modal 'Data Pelanggan belum lengkap' agar bisa ditangani & dihapus NIK-nya oleh CheckAndHandleDataBelumLengkapAsync
+            var nibWarningBtn = _page.Locator("button:has-text('NANTI SAJA, LANJUT PENJUALAN'), .mantine-Modal-content:has-text('NIB') button:has-text('NANTI SAJA'), .mantine-Modal-body:has-text('NIB') button:has-text('NANTI SAJA')").First;
             if (await nibWarningBtn.CountAsync() > 0)
             {
                 log("Terdeteksi pop-up 'Segera Lengkapi NIB'. Mengklik 'NANTI SAJA, LANJUT PENJUALAN' (skip)...");
@@ -1247,8 +1269,17 @@ public class PlaywrightService
                 catch
                 {
                     await _page.EvaluateAsync(@"() => {
-                        const btn = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').includes('NANTI SAJA'));
-                        if (btn) btn.click();
+                        const modal = Array.from(document.querySelectorAll('.mantine-Modal-content, [role=""dialog""], .mantine-Modal-body')).find(m => {
+                            const t = (m.innerText || m.textContent || '').toLowerCase();
+                            return t.includes('nib') && !t.includes('data pelanggan belum lengkap') && !t.includes('update data pelanggan');
+                        });
+                        if (modal) {
+                            const btn = Array.from(modal.querySelectorAll('button')).find(b => (b.innerText || '').toUpperCase().includes('NANTI SAJA'));
+                            if (btn) btn.click();
+                        } else {
+                            const btn = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').toUpperCase().includes('NANTI SAJA, LANJUT PENJUALAN'));
+                            if (btn) btn.click();
+                        }
                     }");
                 }
                 await Task.Delay(500, ct);
@@ -1288,7 +1319,7 @@ public class PlaywrightService
                         if (modal) {
                             const btn = Array.from(modal.querySelectorAll('button')).find(b => {
                                 const t = (b.innerText || b.textContent || '').trim().toUpperCase();
-                                return t === 'TUTUP' || t === 'BATAL' || t === 'KEMBALI';
+                                return t === 'TUTUP' || t === 'BATAL' || t === 'KEMBALI' || t === 'NANTI SAJA';
                             });
                             if (btn) btn.click();
                         }
@@ -2209,6 +2240,148 @@ public class PlaywrightService
             if (await tutupBtn.CountAsync() > 0 && await tutupBtn.IsVisibleAsync())
             {
                 try { await tutupBtn.ClickAsync(new LocatorClickOptions { Timeout = 3000 }); } catch { }
+            }
+        }
+
+        try { await _page.Keyboard.PressAsync("Escape"); } catch { }
+
+        try
+        {
+            var nikInput = _page.Locator("input[placeholder*='Masukkan 16 digit NIK Pelanggan'], input[placeholder*='NIK Pelanggan' i], input#mantine-rb, input#mantine-r4d").First;
+            if (await nikInput.CountAsync() > 0 && await nikInput.IsVisibleAsync())
+            {
+                await nikInput.FillAsync("");
+            }
+        }
+        catch { }
+
+        await Task.Delay(500, ct);
+        await EnsureOnDashboardAsync(logCallback, ct);
+        await Task.Delay(1000, ct);
+        return true;
+    }
+
+    public static bool IsDataBelumLengkapText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var lower = text.ToLowerInvariant();
+        return lower.Contains("data pelanggan belum lengkap") ||
+               lower.Contains("terdapat beberapa data yang belum lengkap") ||
+               (lower.Contains("data yang belum lengkap") && lower.Contains("lengkapi data")) ||
+               (lower.Contains("belum lengkap") && lower.Contains("update data pelanggan"));
+    }
+
+    private async Task<bool> CheckAndHandleDataBelumLengkapAsync(
+        NikItem nextNik,
+        Profile profile,
+        Action<string> logCallback,
+        Action<Profile>? onProfileUpdated,
+        CancellationToken ct)
+    {
+        if (_page == null) return false;
+
+        bool isDataBelumLengkapModal = false;
+        try
+        {
+            isDataBelumLengkapModal = await _page.EvaluateAsync<bool>(@"() => {
+                const matchesBelumLengkap = (t) => {
+                    if (!t) return false;
+                    return t.includes('data pelanggan belum lengkap') ||
+                           t.includes('terdapat beberapa data yang belum lengkap') ||
+                           (t.includes('data yang belum lengkap') && t.includes('lengkapi data')) ||
+                           (t.includes('belum lengkap') && t.includes('update data pelanggan'));
+                };
+
+                const bodyText = (document.body ? (document.body.innerText || document.body.textContent || '') : '').toLowerCase();
+                if (matchesBelumLengkap(bodyText)) {
+                    return true;
+                }
+
+                const modals = Array.from(document.querySelectorAll('.mantine-Modal-content, .mantine-Modal-header, .mantine-Modal-title, .mantine-Modal-body, [role=""dialog""], .mantine-Paper-root, h2, h3, h4, h5, h6, p, div'));
+                if (modals.some(m => matchesBelumLengkap((m.innerText || m.textContent || '').toLowerCase()))) {
+                    return true;
+                }
+
+                const hasUpdateBtn = Array.from(document.querySelectorAll('button')).some(b =>
+                    (b.innerText || b.textContent || '').trim().toUpperCase() === 'UPDATE DATA PELANGGAN'
+                );
+                return hasUpdateBtn;
+            }");
+        }
+        catch { }
+
+        if (!isDataBelumLengkapModal)
+        {
+            var modalEl = _page.Locator("h5:has-text('Data Pelanggan belum lengkap'), div:has-text('Data Pelanggan belum lengkap'), div:has-text('Terdapat beberapa data yang belum lengkap'), button:has-text('UPDATE DATA PELANGGAN')").First;
+            isDataBelumLengkapModal = await modalEl.CountAsync() > 0 && await modalEl.IsVisibleAsync();
+        }
+
+        if (!isDataBelumLengkapModal) return false;
+
+        logCallback($"⚠️ NIK {nextNik.Nik} ({(string.IsNullOrWhiteSpace(nextNik.Name) ? "Tanpa Nama" : nextNik.Name)}) DITOLAK: Data Pelanggan belum lengkap.");
+        logCallback("Memilih skip ('NANTI SAJA') dan menghapus data NIK tersebut secara permanen dari sistem...");
+
+        // LANGSUNG HAPUS DATA NIK TERSEBUT SECARA PERMANEN
+        profile.RemoveNik(nextNik.Nik);
+        onProfileUpdated?.Invoke(profile);
+
+        // Klik tombol 'NANTI SAJA' pada modal 'Data Pelanggan belum lengkap' (JANGAN klik 'UPDATE DATA PELANGGAN')
+        logCallback("Mengklik tombol 'NANTI SAJA' pada pop-up 'Data Pelanggan belum lengkap'...");
+        bool clickedNantiSaja = false;
+        try
+        {
+            clickedNantiSaja = await _page.EvaluateAsync<bool>(@"() => {
+                const triggerClick = (el) => {
+                    try { el.scrollIntoView?.({ block: 'center' }); } catch(e) {}
+                    try { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                    try { el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window })); } catch(e) {}
+                    try { el.click(); } catch(e) {}
+                    return true;
+                };
+
+                // Ambil modal paling atas (terakhir di DOM) yang mengandung teks 'belum lengkap' atau 'update data pelanggan'
+                const modals = Array.from(document.querySelectorAll('.mantine-Modal-body, .mantine-Modal-content, [role=""dialog""], .mantine-Paper-root')).reverse();
+                const modal = modals.find(m => {
+                    const t = (m.innerText || m.textContent || '').toLowerCase();
+                    return t.includes('data pelanggan belum lengkap') ||
+                           t.includes('terdapat beberapa data yang belum lengkap') ||
+                           t.includes('update data pelanggan');
+                });
+
+                if (modal) {
+                    const buttons = Array.from(modal.querySelectorAll('button'));
+                    const btnExactNanti = buttons.find(b => (b.innerText || b.textContent || '').trim().toUpperCase() === 'NANTI SAJA');
+                    if (btnExactNanti) return triggerClick(btnExactNanti);
+
+                    const btnFallback = buttons.find(b => {
+                        const t = (b.innerText || b.textContent || '').trim().toUpperCase();
+                        return t.includes('NANTI SAJA') || t === 'TUTUP' || t === 'BATAL';
+                    });
+                    if (btnFallback) return triggerClick(btnFallback);
+
+                    const closeBtn = modal.querySelector('.mantine-Modal-close, button[aria-label=""Close""], button[aria-label=""Close modal""]');
+                    if (closeBtn) return triggerClick(closeBtn);
+                }
+
+                const allButtons = Array.from(document.querySelectorAll('button')).reverse();
+                const anyNanti = allButtons.find(b => (b.innerText || b.textContent || '').trim().toUpperCase() === 'NANTI SAJA') ||
+                                 allButtons.find(b => {
+                                     const t = (b.innerText || b.textContent || '').trim().toUpperCase();
+                                     return t.includes('NANTI SAJA') || t === 'TUTUP';
+                                 });
+                if (anyNanti) return triggerClick(anyNanti);
+
+                return false;
+            }");
+        }
+        catch { }
+
+        if (!clickedNantiSaja)
+        {
+            var nantiSajaBtn = _page.Locator(".mantine-Modal-body:has-text('Data Pelanggan belum lengkap') button:has-text('NANTI SAJA'), .mantine-Modal-content:has-text('Data Pelanggan belum lengkap') button:has-text('NANTI SAJA'), button:text-is('NANTI SAJA'), .mantine-Modal-close").Last;
+            if (await nantiSajaBtn.CountAsync() > 0 && await nantiSajaBtn.IsVisibleAsync())
+            {
+                try { await nantiSajaBtn.ClickAsync(new LocatorClickOptions { Timeout = 3000 }); } catch { }
             }
         }
 

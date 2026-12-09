@@ -920,6 +920,114 @@ public class AutoMAPTests
     }
 
     [Fact]
+    public void Test_DataBelumLengkapBlocker_DetectionAndPermanentRemoval()
+    {
+        Assert.True(PlaywrightService.IsDataBelumLengkapText("Data Pelanggan belum lengkap"));
+        Assert.True(PlaywrightService.IsDataBelumLengkapText("Terdapat beberapa data yang belum lengkap. Lengkapi data dahulu untuk melanjutkan transaksi."));
+        Assert.True(PlaywrightService.IsDataBelumLengkapText("Data Pelanggan belum lengkap\nTerdapat beberapa data yang belum lengkap. Lengkapi data dahulu untuk melanjutkan transaksi.\nUPDATE DATA PELANGGAN\nNANTI SAJA"));
+        Assert.True(PlaywrightService.IsDataBelumLengkapText("Data belum lengkap - UPDATE DATA PELANGGAN"));
+        Assert.False(PlaywrightService.IsDataBelumLengkapText("Pelanggan Terdaftar"));
+        Assert.False(PlaywrightService.IsDataBelumLengkapText("Segera Lengkapi NIB"));
+        Assert.False(PlaywrightService.IsDataBelumLengkapText(""));
+
+        var profile = new Profile
+        {
+            Name = "Data Belum Lengkap Test",
+            RawNikInput = "3201010101010001\r\n3201010101010002\r\n3201010101010003"
+        };
+        profile.SetNikItems(ProfileStorageService.ParseRawNikText(profile.RawNikInput, "Baris Baru"));
+
+        // Simulasikan NIK ke-1 terkena modal 'Data Pelanggan belum lengkap' -> skip (NANTI SAJA) & hapus permanen
+        var currentNik = PlaywrightService.SelectNextNikOrWrapToTop(profile);
+        Assert.NotNull(currentNik);
+        Assert.Equal("3201010101010001", currentNik!.Nik);
+
+        profile.RemoveNik(currentNik.Nik);
+
+        // Lanjut ke NIK berikutnya dalam batch 1 -> langsung 3201010101010002
+        var secondNik = PlaywrightService.SelectNextNikOrWrapToTop(profile);
+        Assert.NotNull(secondNik);
+        Assert.Equal("3201010101010002", secondNik!.Nik);
+        secondNik.UsageCountThisMonth += 1;
+        secondNik.UsageToday += 1;
+        secondNik.Status = "Sukses";
+        profile.UpdateNik(secondNik);
+
+        // Lanjut ke NIK ke-3 dalam batch 1 -> 3201010101010003
+        var thirdNik = PlaywrightService.SelectNextNikOrWrapToTop(profile);
+        Assert.NotNull(thirdNik);
+        Assert.Equal("3201010101010003", thirdNik!.Nik);
+        thirdNik.UsageCountThisMonth += 1;
+        thirdNik.UsageToday += 1;
+        thirdNik.Status = "Sukses";
+        profile.UpdateNik(thirdNik);
+
+        // Batch berikutnya (wrap ke atas) -> NIK yang belum lengkap tidak boleh muncul lagi
+        var nextBatchFirst = PlaywrightService.SelectNextNikOrWrapToTop(profile);
+        Assert.NotNull(nextBatchFirst);
+        Assert.Equal("3201010101010002", nextBatchFirst!.Nik);
+        Assert.Equal(2, profile.TotalNikCount);
+        Assert.DoesNotContain("3201010101010001", profile.RawNikInput);
+    }
+
+    [Fact]
+    public void Test_Profile_PurgeDataBelumLengkap_RemovesFromListAndRawInput()
+    {
+        var profile = new Profile
+        {
+            Name = "Purge Data Belum Lengkap Test",
+            RawNikInput = "3201010101010001\r\n3201010101010002"
+        };
+        var items = new List<NikItem>
+        {
+            new NikItem { No = 1, Nik = "3201010101010001", Status = "Data Pelanggan belum lengkap" },
+            new NikItem { No = 2, Nik = "3201010101010002", Status = "Siap" }
+        };
+        profile.SetNikItems(items);
+
+        var toPurge = profile.GetNikItems().Where(n =>
+            n.Status.Contains("Meninggal", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("KTP", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("NIB", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Tidak Terdaftar", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Tidak Dapat Transaksi di Pangkalan", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Belum 17", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("17 Tahun", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Fraud", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Tidak Padan", StringComparison.OrdinalIgnoreCase) ||
+            n.Status.Contains("Belum Lengkap", StringComparison.OrdinalIgnoreCase)
+        ).ToList();
+
+        Assert.Single(toPurge);
+        Assert.Equal("3201010101010001", toPurge[0].Nik);
+
+        foreach (var item in toPurge)
+        {
+            profile.RemoveNik(item.Nik);
+        }
+
+        var remaining = profile.GetNikItems();
+        Assert.Single(remaining);
+        Assert.Equal("3201010101010002", remaining[0].Nik);
+        Assert.DoesNotContain("3201010101010001", profile.RawNikInput);
+    }
+
+    [Fact]
+    public void Test_NikItem_IsEligible_DataBelumLengkap_Blocked()
+    {
+        var itemEligible = new NikItem { Nik = "3201010101010001", Status = "Siap", UsageCountThisMonth = 0 };
+        Assert.True(itemEligible.IsEligible);
+
+        var itemBelumLengkap = new NikItem { Nik = "3201010101010002", Status = "Data Pelanggan belum lengkap", UsageCountThisMonth = 0, CurrentMonthPeriod = "2025-01" };
+        Assert.False(itemBelumLengkap.IsEligible);
+
+        // Even across period reset, Data Pelanggan belum lengkap remains blocked
+        itemBelumLengkap.CheckAndSyncPeriod();
+        Assert.False(itemBelumLengkap.IsEligible);
+        Assert.True(itemBelumLengkap.IsBlockedThisMonth);
+    }
+
+    [Fact]
     public void Test_UpdateService_VersionComparison_And_ReleaseJsonParsing()
     {
         Assert.True(UpdateService.IsRemoteVersionNewer("1.0.0", "v1.0.1"));

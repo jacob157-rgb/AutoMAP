@@ -36,12 +36,13 @@ public class NikItem
         !Status.Contains("Belum 17", StringComparison.OrdinalIgnoreCase) &&
         !Status.Contains("Tidak Dapat Transaksi di Pangkalan", StringComparison.OrdinalIgnoreCase) &&
         !Status.Contains("Fraud", StringComparison.OrdinalIgnoreCase) &&
-        !Status.Contains("Tidak Padan", StringComparison.OrdinalIgnoreCase);
+        !Status.Contains("Tidak Padan", StringComparison.OrdinalIgnoreCase) &&
+        !Status.Contains("Belum Lengkap", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Sinkronisasi periode bulan & harian: jika tanggal memasuki bulan baru,
     /// kuota dan status blokir bulanan otomatis di-reset. Jika memasuki hari baru, UsageToday di-reset.
-    /// Khusus NIK yang sudah 'Meninggal', 'Belum 17 Tahun', 'Fraud', atau 'Tidak Padan' tetap diblokir secara permanen.
+    /// Khusus NIK yang sudah 'Meninggal', 'Belum 17 Tahun', 'Fraud', 'Tidak Padan', atau 'Data Pelanggan Belum Lengkap' tetap diblokir secara permanen.
     /// </summary>
     public void CheckAndSyncPeriod()
     {
@@ -57,7 +58,8 @@ public class NikItem
                 !Status.Contains("Belum 17", StringComparison.OrdinalIgnoreCase) &&
                 !Status.Contains("Tidak Dapat Transaksi di Pangkalan", StringComparison.OrdinalIgnoreCase) &&
                 !Status.Contains("Fraud", StringComparison.OrdinalIgnoreCase) &&
-                !Status.Contains("Tidak Padan", StringComparison.OrdinalIgnoreCase))
+                !Status.Contains("Tidak Padan", StringComparison.OrdinalIgnoreCase) &&
+                !Status.Contains("Belum Lengkap", StringComparison.OrdinalIgnoreCase))
             {
                 IsBlockedThisMonth = false;
                 BlockedUntilMonth = null;
